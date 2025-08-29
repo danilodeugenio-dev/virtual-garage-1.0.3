@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Virtual Garage — CSP Safe One-File</title>
+  <style>
+    :root { color-scheme: dark }
+    * { box-sizing: border-box }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:#0b0b0f; color:#fff;}
+    .container { max-width: 980px; margin: 0 auto; padding: 16px; }
+    .card { background:#131319; border:1px solid #20202a; border-radius:16px; padding:16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    .title { text-align:center; font-weight:800; font-size:28px; margin: 8px 0 16px;}
+    .grid { display:grid; grid-template-columns: 1fr; gap:16px; }
+    .hero { width:100%; border-radius:14px; background:#0f0f14; overflow:hidden; }
+    .controls label { display:block; font-size:13px; color:#a1a1b2; margin-bottom:6px; }
+    .btn { display:inline-block; padding:12px 16px; border-radius:12px; background:#2e5cff; border:0; color:#fff; font-weight:700; cursor:pointer; }
+    .stats { background:#181824; border-radius:14px; padding:12px 16px; }
+    .stats ul { list-style:none; padding:0; margin:0; }
+    .stats li { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid rgba(255,255,255,.06); }
+    .stats li:last-child{ border-bottom:0; }
+    .muted { color:#a1a1b2; font-size:13px; }
+    .delta { color:#67f29a; font-size:13px; margin-left:8px; }
+    .thumbs { display:flex; gap:10px; overflow-x:auto; padding:10px 2px 2px; }
+    .thumb { min-width:110px; height:70px; border-radius:12px; border:2px solid transparent; background:#101017; overflow:hidden; }
+    .thumb--active { border-color:#fff; }
+    .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+    .badge { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 10px; border-radius:999px; background:#1b1b27; border:1px solid #2a2a37; }
+    input[type="range"] { width:100%; }
+  </style>
+  <!-- React/ReactDOM UMD + Framer Motion UMD (nessun Babel, nessun eval) -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" defer></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" defer></script>
+  <script src="https://unpkg.com/motion@10.16.2/dist/motion.umd.js" defer></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script defer>
+  (function(){
+    const { useState, useMemo } = React;
+    const { motion, AnimatePresence } = Motion;
+
+    // SVG inline come data URL (niente asset esterni → niente 404, niente CSP problemi)
+    function svgCar(label){
+      const svg =
+        "<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='675'>" +
+        "<defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'>" +
+        "<stop offset='0%' stop-color='#1b1f2e'/>" +
+        "<stop offset='100%' stop-color='#101322'/></linearGradient></defs>" +
+        "<rect width='100%' height='100%' fill='url(#g)'/>" +
+        "<rect x='0' y='580' width='1200' height='95' fill='#5ad1ff'/>" +
+        "<text x='40' y='80' fill='#ffffff' font-size='48' font-family='Verdana, sans-serif'>"+label+"</text>" +
+        "<text x='40' y='640' fill='#000000' font-size='24' font-family='Verdana, sans-serif'>Virtual Garage — placeholder</text>" +
+        "</svg>";
+      return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+    }
+
+    const CARS = [
+      { id:'nissan-350z', name:'Nissan 350Z', defaultColor:'white', hasTurbo:false,
+        base:{hp:287, tq:274, wt:3230, zero:5.4},
+        upg:{hp:315, tq:292, wt:3180, zero:5.1}},
+      { id:'bmw-e36-m', name:'BMW E36 M Coupé', defaultColor:'grey', hasTurbo:false,
+        base:{hp:240, tq:225, wt:3219, zero:5.6},
+        upg:{hp:260, tq:250, wt:3150, zero:5.2}},
+      { id:'subaru-wrx', name:'Subaru WRX', defaultColor:'blue', hasTurbo:true,
+        base:{hp:268, tq:258, wt:3290, zero:5.2},
+        upg:{hp:320, tq:310, wt:3230, zero:4.8}},
+      { id:'lamborghini-gallardo', name:'Lamborghini Gallardo Superleggera', defaultColor:'yellow', hasTurbo:false,
+        base:{hp:530, tq:375, wt:2950, zero:3.8},
+        upg:{hp:600, tq:420, wt:2850, zero:3.2}},
+    ];
+
+    const SWATCHES = ['white','silver','grey','black','blue','red','yellow','orange','green'];
+
+    function Stat(props){
+      const diff = +(props.upgraded - props.stock).toFixed(1);
+      const sign = diff>0?'+':'';
+      const betterIsLower = props.label.indexOf('0-60')>=0 || props.label.indexOf('Weight')>=0;
+      const ok = (betterIsLower? diff<0 : diff>0);
+      const color = ok ? '#67f29a' : '#a1a1b2';
+      return React.createElement('li', null,
+        React.createElement('span', null, props.label),
+        React.createElement('span', null,
+          React.createElement('span', {className:'muted'}, props.stock + props.suffix),
+          React.createElement('span', {style:{margin:'0 8px'}}, '→'),
+          React.createElement('strong', null, props.upgraded + props.suffix),
+          React.createElement('span', {className:'delta', style:{color}}, ' ('+sign+diff+props.suffix+')')
+        )
+      );
+    }
+
+    function App(){
+      const _useState = React.useState;
+      const _useMemo  = React.useMemo;
+
+      const stateIdx = _useState(0); const idx = stateIdx[0], setIdx = stateIdx[1];
+      const stateColor = _useState(CARS[0].defaultColor); const color = stateColor[0], setColor = stateColor[1];
+      const stateHue = _useState(0); const hue = stateHue[0], setHue = stateHue[1];
+      const statePreview = _useState(false); const preview = statePreview[0], setPreview = statePreview[1];
+      const stateSusp = _useState(false); const suspension = stateSusp[0], setSuspension = stateSusp[1];
+
+      const car = CARS[idx];
+      const stats = preview ? car.upg : car.base;
+      const label = car.id + ' — ' + color + (suspension? '-low':'');
+      const imageSrc = svgCar(label);
+      const thumbSrc = function(c){ return svgCar(c.id + ' — ' + c.defaultColor + ' (thumb)'); };
+
+      return React.createElement('div', {className:'container'},
+        React.createElement('div', {className:'title'}, 'Virtual Garage — CSP Safe One-File'),
+        React.createElement('div', {className:'card'},
+          React.createElement('div', {className:'grid'},
+            // HERO
+            React.createElement('div', {className:'hero'},
+              React.createElement(AnimatePresence, {mode:'wait'},
+                React.createElement(motion.img, {
+                  key:imageSrc+String(hue),
+                  src:imageSrc, alt:car.name,
+                  initial:{opacity:0, rotateY:-10},
+                  animate:{opacity:1, rotateY:0},
+                  exit:{opacity:0, rotateY:10},
+                  transition:{duration:.5},
+                  style:{width:'100%', display:'block', filter:'hue-rotate('+hue+'deg)'}
+                })
+              )
+            ),
+            // CONTROLS
+            React.createElement('div', {className:'controls'},
+              React.createElement('div', {style:{display:'flex', justifyContent:'space-between', alignItems:'center'}},
+                React.createElement('h2', {style:{margin:'8px 0'}}, car.name),
+                React.createElement('span', {className:'badge'}, 'Preview: ' + (preview ? 'Upgraded' : 'Stock'))
+              ),
+              React.createElement('label', null, 'Color'),
+              React.createElement('div', {style:{display:'flex', gap:8, flexWrap:'wrap', marginBottom:8}},
+                SWATCHES.map(function(s){
+                  return React.createElement('button', {
+                    key:s, onClick:function(){ setColor(s); setHue(0); },
+                    'aria-label':'color-'+s,
+                    className:'sw',
+                    style:{width:24, height:24, borderRadius:999, border: (s===color ? '2px solid #fff' : '1px solid #2a2a37'), background:s}
+                  });
+                })
+              ),
+              React.createElement('label', null, 'Hue fine-tuning'),
+              React.createElement('input', {
+                type:'range', min:'-180', max:'180', value:hue,
+                onChange:function(e){ setHue(parseInt(e.target.value,10) || 0); }
+              }),
+
+              React.createElement('div', {style:{display:'flex', gap:12, alignItems:'center', marginTop:10}},
+                React.createElement('label', {className:'muted'},
+                  React.createElement('input', {
+                    type:'checkbox', checked:suspension,
+                    onChange:function(e){ setSuspension(!!e.target.checked); }
+                  }),
+                  ' Suspension (visual + perf)'
+                ),
+                React.createElement('button', {className:'btn', onClick:function(){ setPreview(true); }}, 'Preview Changes')
+              ),
+
+              React.createElement('div', {className:'stats', style:{marginTop:12}},
+                React.createElement('ul', null,
+                  React.createElement(Stat, {label:'Horse Power', stock:car.base.hp, upgraded:stats.hp, suffix:' HP'}),
+                  React.createElement(Stat, {label:'Torque', stock:car.base.tq, upgraded:stats.tq, suffix:' lb-ft'}),
+                  React.createElement(Stat, {label:'Weight', stock:car.base.wt, upgraded:stats.wt, suffix:' lbs'}),
+                  React.createElement(Stat, {label:'0-60 mph', stock:car.base.zero, upgraded:stats.zero, suffix:' s'})
+                )
+              )
+            )
+          )
+        ),
+        // THUMBS
+        React.createElement('div', {style:{marginTop:12}},
+          React.createElement('div', {className:'muted'}, 'Garage (scroll →)'),
+          React.createElement('div', {className:'thumbs'},
+            CARS.map(function(c,i){
+              return React.createElement('button', {
+                key:c.id,
+                className:'thumb '+(i===idx ? 'thumb--active' : ''),
+                onClick:function(){ setIdx(i); setColor(c.defaultColor); setHue(0); setPreview(false); }
+              }, React.createElement('img', {src:thumbSrc(c), alt:c.name}));
+            })
+          )
+        )
+      );
+    }
+
+    // Mount
+    window.addEventListener('load', function(){
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(React.createElement(App, null));
+    });
+  })();
+  </script>
+</body>
+</html>
